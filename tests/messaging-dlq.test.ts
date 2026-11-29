@@ -1,4 +1,4 @@
-import { describe, test, expect } from "bun:test";
+﻿import { describe, test, expect } from "bun:test";
 import {
     connectRabbitMQ,
     getRabbitMQChannel,
@@ -7,64 +7,106 @@ import {
 import { publishEvent } from "../src/core/messaging/publisher";
 import { consumeEvent } from "../src/core/messaging/consumer";
 
-describe("RabbitMQ DLQ", () => {
-    test("routes failed messages into dead-letter queue", async () => {
-        await connectRabbitMQ();
+describe("RabbitMQ Retry Exhaustion / DLQ", () => {
+    test(
+        "routes message to DLQ after all retries fail",
+        async () => {
+            await connectRabbitMQ();
 
-        const channel = getRabbitMQChannel();
+            const channel = getRabbitMQChannel();
 
-        const queueName = "avicore.dlq-test";
-        const deadQueue = `${queueName}.dead`;
-        const routingKey = "test.dlq";
+            const queueName = "avicore.retry-dlq-test";
+            const deadQueue = `${queueName}.dead`;
+            const routingKey = "test.retry.dlq";
 
-        await channel.assertQueue(deadQueue, { durable: true });
+            let attempts = 0;
+            let dlqConsumerTag: string | undefined;
 
-        let resolveDeadLetter!: (payload: unknown) => void;
+            let resolveDeadLetter!: (payload: unknown) => void;
 
-        const deadLetterReceived = new Promise<unknown>((resolve) => {
-            resolveDeadLetter = resolve;
-        });
+            const deadLetterReceived = new Promise<unknown>(
+                (resolve) => {
+                    resolveDeadLetter = resolve;
+                }
+            );
 
-        const dlqConsumer = await channel.consume(
-            deadQueue,
-            (message) => {
-                if (!message) return;
+            try {
+                await consumeEvent<{ message: string }>(
+                    queueName,
+                    routingKey,
+                    async () => {
+                        attempts++;
 
-                const payload = JSON.parse(
-                    message.content.toString()
+                        console.log(
+                            `[DLQ Test] Handler attempt ${attempts}`
+                        );
+
+                        throw new Error(
+                            `Intentional failure ${attempts}`
+                        );
+                    }
                 );
 
-                channel.ack(message);
-                resolveDeadLetter(payload);
+                const dlqConsumer = await channel.consume(
+                    deadQueue,
+                    (message) => {
+                        if (!message) return;
+
+                        const payload = JSON.parse(
+                            message.content.toString()
+                        );
+
+                        channel.ack(message);
+
+                        resolveDeadLetter(payload);
+                    }
+                );
+
+                dlqConsumerTag = dlqConsumer.consumerTag;
+
+                await publishEvent(routingKey, {
+                    message: "Retry exhaustion test"
+                });
+
+                const payload = await Promise.race([
+                    deadLetterReceived,
+                    new Promise<never>((_, reject) => {
+                        setTimeout(
+                            () => reject(
+                                new Error("DLQ test timeout")
+                            ),
+                            30000
+                        );
+                    })
+                ]);
+
+                expect(attempts).toBe(4);
+
+                expect(payload).toEqual({
+                    message: "Retry exhaustion test"
+                });
+
+                console.log(
+                    "[DLQ Test] Message successfully reached dead-letter queue"
+                );
+            } finally {
+                if (dlqConsumerTag) {
+                    await channel.cancel(dlqConsumerTag);
+                }
+
+                for (const queue of [
+                    queueName,
+                    deadQueue,
+                    `${queueName}.retry.1`,
+                    `${queueName}.retry.2`,
+                    `${queueName}.retry.3`
+                ]) {
+                    await channel.deleteQueue(queue);
+                }
+
+                await closeRabbitMQ();
             }
-        );
-
-        await consumeEvent<{ fail: boolean }>(
-            queueName,
-            routingKey,
-            async () => {
-                throw new Error("Intentional test failure");
-            }
-        );
-
-        await publishEvent(routingKey, { fail: true });
-
-        const payload = await Promise.race([
-            deadLetterReceived,
-            new Promise((_, reject) =>
-                setTimeout(
-                    () => reject(new Error("DLQ message timeout")),
-                    5000
-                )
-            )
-        ]);
-
-        expect(payload).toEqual({ fail: true });
-
-        await channel.cancel(dlqConsumer.consumerTag);
-        await channel.deleteQueue(queueName);
-        await channel.deleteQueue(deadQueue);
-
-        await closeRabbitMQ();
-    });
+        },
+        40000
+    );
 });
