@@ -44,21 +44,26 @@ export async function messagingModule(app: FastifyInstance) {
                 timestamp: new Date().toISOString()
             };
 
-            const published = await publishEvent(
-                ROUTING_KEY,
-                payload
-            );
+            try {
+                await publishEvent(
+                    ROUTING_KEY,
+                    payload
+                );
+            } catch (error) {
+                request.log.error(
+                    { err: error },
+                    "RabbitMQ publisher confirmation failed"
+                );
 
-            if (!published) {
                 return reply.code(503).send({
                     success: false,
-                    message: "RabbitMQ publish buffer is full"
+                    message: "RabbitMQ did not confirm the message"
                 });
             }
 
             return reply.code(202).send({
                 success: true,
-                message: "Message submitted to RabbitMQ",
+                message: "Message confirmed by RabbitMQ",
                 data: {
                     queue: QUEUE_NAME,
                     routingKey: ROUTING_KEY,
