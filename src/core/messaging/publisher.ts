@@ -1,77 +1,98 @@
-﻿import {
+﻿import type { ConfirmChannel } from "amqplib";
+
+import {
     getRabbitMQChannel,
     rabbitMQExchange
 } from "./rabbitmq";
 
-export async function publishEvent<T>(
-    routingKey: string,
-    payload: T
-): Promise<void> {
-    const channel = getRabbitMQChannel();
+export function createEventPublisher(
+    channel: ConfirmChannel,
+    exchange: string
+) {
+    let bufferReady: Promise<void> | null = null;
 
-    await new Promise<void>((resolve, reject) => {
-        let publishReturned = false;
-        let brokerConfirmed = false;
-        let bufferDrained = true;
-        let settled = false;
+    return async function publish<T>(
+        routingKey: string,
+        payload: T
+    ): Promise<void> {
+        // Jangan publish selama buffer sebelumnya masih penuh.
+        while (bufferReady) {
+            await bufferReady;
+        }
 
-        const cleanup = () => {
+        let resolveDrain!: () => void;
+        let rejectDrain!: (error: Error) => void;
+        let drainSettled = false;
+
+        const drainPromise = new Promise<void>((resolve, reject) => {
+            resolveDrain = resolve;
+            rejectDrain = reject;
+        });
+
+        const cleanupDrain = () => {
             channel.removeListener("drain", handleDrain);
             channel.removeListener("close", handleClose);
             channel.removeListener("error", handleError);
         };
 
-        const fail = (error: unknown) => {
-            if (settled) return;
+        const handleDrain = () => {
+            if (drainSettled) return;
 
-            settled = true;
-            cleanup();
+            drainSettled = true;
+            cleanupDrain();
 
-            reject(
-                error instanceof Error
-                    ? error
-                    : new Error(String(error))
-            );
-        };
-
-        const complete = () => {
-            if (
-                settled ||
-                !publishReturned ||
-                !brokerConfirmed ||
-                !bufferDrained
-            ) {
-                return;
+            if (bufferReady === drainPromise) {
+                bufferReady = null;
             }
 
-            settled = true;
-            cleanup();
-            resolve();
-        };
-
-        const handleDrain = () => {
-            bufferDrained = true;
-            complete();
+            resolveDrain();
         };
 
         const handleClose = () => {
-            fail(
-                new Error(
-                    "RabbitMQ channel closed before publish completed"
-                )
+            if (drainSettled) return;
+
+            drainSettled = true;
+            cleanupDrain();
+
+            if (bufferReady === drainPromise) {
+                bufferReady = null;
+            }
+
+            rejectDrain(
+                new Error("RabbitMQ channel closed before drain")
             );
         };
 
         const handleError = (error: Error) => {
-            fail(error);
+            if (drainSettled) return;
+
+            drainSettled = true;
+            cleanupDrain();
+
+            if (bufferReady === drainPromise) {
+                bufferReady = null;
+            }
+
+            rejectDrain(error);
         };
 
+        channel.once("drain", handleDrain);
         channel.once("close", handleClose);
         channel.once("error", handleError);
 
+        let resolveConfirmation!: () => void;
+        let rejectConfirmation!: (error: Error) => void;
+
+        const confirmation = new Promise<void>((resolve, reject) => {
+            resolveConfirmation = resolve;
+            rejectConfirmation = reject;
+        });
+
+        let writable: boolean;
+
         try {
-            const writable = channel.publish(
-                rabbitMQExchange,
+            writable = channel.publish(
+                exchange,
                 routingKey,
                 Buffer.from(JSON.stringify(payload)),
                 {
@@ -80,26 +101,66 @@ export async function publishEvent<T>(
                 },
                 (error) => {
                     if (error) {
-                        fail(error);
+                        rejectConfirmation(error);
                         return;
                     }
 
-                    brokerConfirmed = true;
-                    complete();
+                    resolveConfirmation();
                 }
             );
+        } catch (error) {
+            cleanupDrain();
+            throw error;
+        }
 
-            publishReturned = true;
+        if (!writable) {
+            if (!drainSettled) {
+                bufferReady = drainPromise;
 
-            if (!writable) {
-                bufferDrained = false;
-
-                channel.once("drain", handleDrain);
+                void drainPromise.then(
+                    () => {
+                        if (bufferReady === drainPromise) {
+                            bufferReady = null;
+                        }
+                    },
+                    () => {
+                        if (bufferReady === drainPromise) {
+                            bufferReady = null;
+                        }
+                    }
+                );
             }
 
-            complete();
-        } catch (error) {
-            fail(error);
+            await Promise.all([
+                confirmation,
+                drainPromise
+            ]);
+        } else {
+            cleanupDrain();
+            await confirmation;
         }
-    });
+    };
+}
+
+let activeChannel: ConfirmChannel | null = null;
+
+let activePublisher:
+    ReturnType<typeof createEventPublisher> | null = null;
+
+export async function publishEvent<T>(
+    routingKey: string,
+    payload: T
+): Promise<void> {
+    const channel = getRabbitMQChannel();
+
+    if (!activePublisher || activeChannel !== channel) {
+        activeChannel = channel;
+
+        activePublisher = createEventPublisher(
+            channel,
+            rabbitMQExchange
+        );
+    }
+
+    return activePublisher(routingKey, payload);
 }
