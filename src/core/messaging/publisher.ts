@@ -1,84 +1,87 @@
-﻿import type { ConfirmChannel } from "amqplib";
+﻿import type { ConfirmChannel, Options } from "amqplib";
 
 import {
     getRabbitMQChannel,
     rabbitMQExchange
 } from "./rabbitmq";
 
-export function createEventPublisher(
-    channel: ConfirmChannel,
-    exchange: string
-) {
+function createDrainWaiter(channel: ConfirmChannel) {
+    let resolvePromise!: () => void;
+    let rejectPromise!: (error: Error) => void;
+    let settled = false;
+
+    const promise = new Promise<void>((resolve, reject) => {
+        resolvePromise = resolve;
+        rejectPromise = reject;
+    });
+
+    // Mark rejection as handled even if publish() does not need to wait.
+    void promise.catch(() => undefined);
+
+    const cleanup = () => {
+        channel.removeListener("drain", onDrain);
+        channel.removeListener("close", onClose);
+        channel.removeListener("error", onError);
+    };
+
+    const onDrain = () => {
+        if (settled) return;
+
+        settled = true;
+        cleanup();
+        resolvePromise();
+    };
+
+    const onClose = () => {
+        if (settled) return;
+
+        settled = true;
+        cleanup();
+
+        rejectPromise(
+            new Error("RabbitMQ channel closed before drain")
+        );
+    };
+
+    const onError = (error: Error) => {
+        if (settled) return;
+
+        settled = true;
+        cleanup();
+        rejectPromise(error);
+    };
+
+    channel.once("drain", onDrain);
+    channel.once("close", onClose);
+    channel.once("error", onError);
+
+    return {
+        promise,
+
+        cancel() {
+            if (settled) return;
+
+            settled = true;
+            cleanup();
+            resolvePromise();
+        }
+    };
+}
+
+export function createMessagePublisher(channel: ConfirmChannel) {
     let bufferReady: Promise<void> | null = null;
 
-    return async function publish<T>(
+    return async function publishMessage(
+        exchange: string,
         routingKey: string,
-        payload: T
+        content: Buffer,
+        options: Options.Publish
     ): Promise<void> {
-        // Jangan publish selama buffer sebelumnya masih penuh.
         while (bufferReady) {
             await bufferReady;
         }
 
-        let resolveDrain!: () => void;
-        let rejectDrain!: (error: Error) => void;
-        let drainSettled = false;
-
-        const drainPromise = new Promise<void>((resolve, reject) => {
-            resolveDrain = resolve;
-            rejectDrain = reject;
-        });
-
-        const cleanupDrain = () => {
-            channel.removeListener("drain", handleDrain);
-            channel.removeListener("close", handleClose);
-            channel.removeListener("error", handleError);
-        };
-
-        const handleDrain = () => {
-            if (drainSettled) return;
-
-            drainSettled = true;
-            cleanupDrain();
-
-            if (bufferReady === drainPromise) {
-                bufferReady = null;
-            }
-
-            resolveDrain();
-        };
-
-        const handleClose = () => {
-            if (drainSettled) return;
-
-            drainSettled = true;
-            cleanupDrain();
-
-            if (bufferReady === drainPromise) {
-                bufferReady = null;
-            }
-
-            rejectDrain(
-                new Error("RabbitMQ channel closed before drain")
-            );
-        };
-
-        const handleError = (error: Error) => {
-            if (drainSettled) return;
-
-            drainSettled = true;
-            cleanupDrain();
-
-            if (bufferReady === drainPromise) {
-                bufferReady = null;
-            }
-
-            rejectDrain(error);
-        };
-
-        channel.once("drain", handleDrain);
-        channel.once("close", handleClose);
-        channel.once("error", handleError);
+        const drainWaiter = createDrainWaiter(channel);
 
         let resolveConfirmation!: () => void;
         let rejectConfirmation!: (error: Error) => void;
@@ -94,11 +97,8 @@ export function createEventPublisher(
             writable = channel.publish(
                 exchange,
                 routingKey,
-                Buffer.from(JSON.stringify(payload)),
-                {
-                    persistent: true,
-                    contentType: "application/json"
-                },
+                content,
+                options,
                 (error) => {
                     if (error) {
                         rejectConfirmation(error);
@@ -109,58 +109,105 @@ export function createEventPublisher(
                 }
             );
         } catch (error) {
-            cleanupDrain();
+            drainWaiter.cancel();
             throw error;
         }
 
         if (!writable) {
-            if (!drainSettled) {
-                bufferReady = drainPromise;
+            const pendingDrain = drainWaiter.promise;
 
-                void drainPromise.then(
-                    () => {
-                        if (bufferReady === drainPromise) {
-                            bufferReady = null;
-                        }
-                    },
-                    () => {
-                        if (bufferReady === drainPromise) {
-                            bufferReady = null;
-                        }
+            bufferReady = pendingDrain;
+
+            void pendingDrain.then(
+                () => {
+                    if (bufferReady === pendingDrain) {
+                        bufferReady = null;
                     }
-                );
-            }
+                },
+                () => {
+                    if (bufferReady === pendingDrain) {
+                        bufferReady = null;
+                    }
+                }
+            );
 
             await Promise.all([
                 confirmation,
-                drainPromise
+                pendingDrain
             ]);
-        } else {
-            cleanupDrain();
-            await confirmation;
+
+            return;
         }
+
+        drainWaiter.cancel();
+
+        await confirmation;
+    };
+}
+
+export function createEventPublisher(
+    channel: ConfirmChannel,
+    exchange: string
+) {
+    const publish = createMessagePublisher(channel);
+
+    return async function publishEvent<T>(
+        routingKey: string,
+        payload: T
+    ): Promise<void> {
+        await publish(
+            exchange,
+            routingKey,
+            Buffer.from(JSON.stringify(payload)),
+            {
+                persistent: true,
+                contentType: "application/json"
+            }
+        );
     };
 }
 
 let activeChannel: ConfirmChannel | null = null;
 
 let activePublisher:
-    ReturnType<typeof createEventPublisher> | null = null;
+    ReturnType<typeof createMessagePublisher> | null = null;
+
+function getActivePublisher() {
+    const channel = getRabbitMQChannel();
+
+    if (!activePublisher || activeChannel !== channel) {
+        activeChannel = channel;
+        activePublisher = createMessagePublisher(channel);
+    }
+
+    return activePublisher;
+}
+
+export async function publishMessage(
+    exchange: string,
+    routingKey: string,
+    content: Buffer,
+    options: Options.Publish
+): Promise<void> {
+    return getActivePublisher()(
+        exchange,
+        routingKey,
+        content,
+        options
+    );
+}
 
 export async function publishEvent<T>(
     routingKey: string,
     payload: T
 ): Promise<void> {
-    const channel = getRabbitMQChannel();
-
-    if (!activePublisher || activeChannel !== channel) {
-        activeChannel = channel;
-
-        activePublisher = createEventPublisher(
-            channel,
-            rabbitMQExchange
-        );
-    }
-
-    return activePublisher(routingKey, payload);
+    return publishMessage(
+        rabbitMQExchange,
+        routingKey,
+        Buffer.from(JSON.stringify(payload)),
+        {
+            persistent: true,
+            contentType: "application/json"
+        }
+    );
 }
