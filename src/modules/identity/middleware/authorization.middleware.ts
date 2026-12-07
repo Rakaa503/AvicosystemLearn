@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { userRepository } from "../repositories/user.repository";
 
-type UserRole = "USER" | "ADMIN" | "SUPER_ADMIN";
+type UserRole = "USER" | "DEVELOPER";
 
 export function authorize(...allowedRoles: UserRole[]) {
     return async function (

@@ -5,7 +5,7 @@ declare module "fastify" {
     interface FastifyRequest {
         authUser?: {
             userId: string;
-            role?: "USER" | "ADMIN" | "SUPER_ADMIN";
+            role?: "USER" | "DEVELOPER";
         };
     }
 }

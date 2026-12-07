@@ -166,37 +166,21 @@ export async function identityModule(app: FastifyInstance) {
             }
         });
     });
-    app.get("/identity/admin", {
+    app.get("/identity/developer", {
         schema: {
             tags: ["Identity"],
-            summary: "Admin-only access",
+            summary: "Developer-only access"
         },
-        preHandler: [authenticate, authorize("ADMIN", "SUPER_ADMIN")]
+        preHandler: [authenticate, authorize("DEVELOPER")]
     }, async (request, reply) => {
         return reply.status(200).send({
             success: true,
-            message: "Admin access granted",
+            message: "Developer access granted",
             data: {
                 userId: request.authUser!.userId,
                 role: request.authUser!.role
             }
         });
     });
-
-    app.get("/identity/super-admin", {
-        schema: {
-            tags: ["Identity"],
-            summary: "Super admin-only access",
-        },
-        preHandler: [authenticate, authorize("SUPER_ADMIN")]
-    }, async (request, reply) => {
-        return reply.status(200).send({
-            success: true,
-            message: "Super admin access granted",
-            data: {
-                userId: request.authUser!.userId,
-                role: request.authUser!.role
-            }
-        });
     });
 }
