@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { Type } from "@sinclair/typebox";
+
 import { createdResponse } from "../../core/http/api-response";
 import { identityService } from "./services/identity.service";
 import { tokenService } from "./services/token.service";
@@ -23,14 +24,23 @@ const tokenResponseSchema = Type.Object({
 });
 
 export async function identityModule(app: FastifyInstance) {
+    // Register
     app.post("/identity/register", {
         schema: {
             tags: ["Identity"],
             summary: "Register a new AviCosystem account",
             body: Type.Object({
-                email: Type.String({ format: "email", maxLength: 255 }),
-                username: Type.String({ minLength: 3, maxLength: 30 }),
-                password: Type.String({ minLength: 8 })
+                email: Type.String({
+                    format: "email",
+                    maxLength: 255
+                }),
+                username: Type.String({
+                    minLength: 3,
+                    maxLength: 30
+                }),
+                password: Type.String({
+                    minLength: 8
+                })
             }),
             response: {
                 201: Type.Object({
@@ -50,10 +60,14 @@ export async function identityModule(app: FastifyInstance) {
         );
 
         return reply.status(201).send(
-            createdResponse(user, "Account registered successfully")
+            createdResponse(
+                user,
+                "Account registered successfully"
+            )
         );
     });
 
+    // Login
     app.post("/identity/login", {
         schema: {
             tags: ["Identity"],
@@ -90,6 +104,7 @@ export async function identityModule(app: FastifyInstance) {
         });
     });
 
+    // Refresh token
     app.post("/identity/refresh", {
         schema: {
             tags: ["Identity"],
@@ -107,7 +122,9 @@ export async function identityModule(app: FastifyInstance) {
         }
     }, async (request, reply) => {
         const result = await tokenService.refreshAccessToken(
-            (request.body as { refreshToken: string }).refreshToken
+            (request.body as {
+                refreshToken: string;
+            }).refreshToken
         );
 
         return reply.status(200).send({
@@ -117,6 +134,7 @@ export async function identityModule(app: FastifyInstance) {
         });
     });
 
+    // Logout
     app.post("/identity/logout", {
         schema: {
             tags: ["Identity"],
@@ -133,7 +151,9 @@ export async function identityModule(app: FastifyInstance) {
         }
     }, async (request, reply) => {
         await tokenService.revokeRefreshToken(
-            (request.body as { refreshToken: string }).refreshToken
+            (request.body as {
+                refreshToken: string;
+            }).refreshToken
         );
 
         return reply.status(200).send({
@@ -142,6 +162,7 @@ export async function identityModule(app: FastifyInstance) {
         });
     });
 
+    // Current authenticated user
     app.get("/identity/me", {
         schema: {
             tags: ["Identity"],
@@ -166,12 +187,17 @@ export async function identityModule(app: FastifyInstance) {
             }
         });
     });
+
+    // Developer-only endpoint
     app.get("/identity/developer", {
         schema: {
             tags: ["Identity"],
             summary: "Developer-only access"
         },
-        preHandler: [authenticate, authorize("DEVELOPER")]
+        preHandler: [
+            authenticate,
+            authorize("DEVELOPER")
+        ]
     }, async (request, reply) => {
         return reply.status(200).send({
             success: true,
@@ -181,6 +207,5 @@ export async function identityModule(app: FastifyInstance) {
                 role: request.authUser!.role
             }
         });
-    });
     });
 }
