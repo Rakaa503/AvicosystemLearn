@@ -1,5 +1,4 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { userRepository } from "../repositories/user.repository";
 
 type UserRole = "USER" | "DEVELOPER";
 
@@ -8,7 +7,9 @@ export function authorize(...allowedRoles: UserRole[]) {
         request: FastifyRequest,
         reply: FastifyReply
     ) {
-        if (!request.authUser?.userId) {
+        const currentUser = request.authUser;
+
+        if (!currentUser?.userId || !currentUser.role) {
             return reply.code(401).send({
                 success: false,
                 error: {
@@ -18,21 +19,7 @@ export function authorize(...allowedRoles: UserRole[]) {
             });
         }
 
-        const user = await userRepository.findById(
-            request.authUser.userId
-        );
-
-        if (!user || !user.isActive) {
-            return reply.code(401).send({
-                success: false,
-                error: {
-                    code: "UNAUTHORIZED",
-                    message: "Invalid user session"
-                }
-            });
-        }
-
-        if (!allowedRoles.includes(user.role as UserRole)) {
+        if (!allowedRoles.includes(currentUser.role)) {
             return reply.code(403).send({
                 success: false,
                 error: {
@@ -41,8 +28,5 @@ export function authorize(...allowedRoles: UserRole[]) {
                 }
             });
         }
-
-        request.authUser.role = user.role;
-
     };
 }
