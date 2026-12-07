@@ -232,4 +232,27 @@ describe("Identity RBAC Integration", () => {
             expect(createdUser).toBeNull();
         }
     });
-});
+
+    it("denies an existing developer token immediately after role demotion", async () => {
+        await prisma.user.update({
+            where: { id: developerId },
+            data: { role: "USER" }
+        });
+
+        try {
+            const response = await app.inject({
+                method: "GET",
+                url: "/api/v1/identity/developer",
+                headers: {
+                    authorization: `Bearer ${developerToken}`
+                }
+            });
+
+            expect(response.statusCode).toBe(403);
+        } finally {
+            await prisma.user.update({
+                where: { id: developerId },
+                data: { role: "DEVELOPER" }
+            });
+        }
+    });});

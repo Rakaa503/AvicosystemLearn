@@ -1,0 +1,130 @@
+{
+    "openapi":  "3.0.3",
+    "info":  {
+                 "title":  "AviCore API",
+                 "description":  "Central backend foundation for AviCosystem",
+                 "version":  "1.0.0"
+             },
+    "components":  {
+                       "schemas":  {
+
+                                   }
+                   },
+    "paths":  {
+                  "/api/v1/health":  {
+                                         "get":  {
+                                                     "summary":  "Check AviCore API health",
+                                                     "tags":  [
+                                                                  "System"
+                                                              ],
+                                                     "responses":  {
+                                                                       "200":  {
+                                                                                   "description":  "Default Response",
+                                                                                   "content":  {
+                                                                                                   "application/json":  {
+                                                                                                                            "schema":  {
+                                                                                                                                           "type":  "object",
+                                                                                                                                           "required":  [
+                                                                                                                                                            "success",
+                                                                                                                                                            "data"
+                                                                                                                                                        ],
+                                                                                                                                           "properties":  {
+                                                                                                                                                              "success":  {
+                                                                                                                                                                              "type":  "boolean"
+                                                                                                                                                                          },
+                                                                                                                                                              "data":  {
+                                                                                                                                                                           "type":  "object",
+                                                                                                                                                                           "required":  [
+                                                                                                                                                                                            "status",
+                                                                                                                                                                                            "service",
+                                                                                                                                                                                            "version"
+                                                                                                                                                                                        ],
+                                                                                                                                                                           "properties":  {
+                                                                                                                                                                                              "status":  {
+                                                                                                                                                                                                             "type":  "string"
+                                                                                                                                                                                                         },
+                                                                                                                                                                                              "service":  {
+                                                                                                                                                                                                              "type":  "string"
+                                                                                                                                                                                                          },
+                                                                                                                                                                                              "version":  {
+                                                                                                                                                                                                              "type":  "string"
+                                                                                                                                                                                                          }
+                                                                                                                                                                                          }
+                                                                                                                                                                       }
+                                                                                                                                                          }
+                                                                                                                                       }
+                                                                                                                        }
+                                                                                               }
+                                                                               }
+                                                                   }
+                                                 }
+                                     },
+                  "/api/v1/identity/me":  {
+                                              "get":  {
+                                                          "summary":  "Get authenticated user identity",
+                                                          "tags":  [
+                                                                       "Identity"
+                                                                   ],
+                                                          "responses":  {
+                                                                            "200":  {
+                                                                                        "description":  "Default Response",
+                                                                                        "content":  {
+                                                                                                        "application/json":  {
+                                                                                                                                 "schema":  {
+                                                                                                                                                "type":  "object",
+                                                                                                                                                "required":  [
+                                                                                                                                                                 "success",
+                                                                                                                                                                 "message",
+                                                                                                                                                                 "data"
+                                                                                                                                                             ],
+                                                                                                                                                "properties":  {
+                                                                                                                                                                   "success":  {
+                                                                                                                                                                                   "type":  "boolean"
+                                                                                                                                                                               },
+                                                                                                                                                                   "message":  {
+                                                                                                                                                                                   "type":  "string"
+                                                                                                                                                                               },
+                                                                                                                                                                   "data":  {
+                                                                                                                                                                                "type":  "object",
+                                                                                                                                                                                "required":  [
+                                                                                                                                                                                                 "userId"
+                                                                                                                                                                                             ],
+                                                                                                                                                                                "properties":  {
+                                                                                                                                                                                                   "userId":  {
+                                                                                                                                                                                                                  "type":  "string"
+                                                                                                                                                                                                              }
+                                                                                                                                                                                               }
+                                                                                                                                                                            }
+                                                                                                                                                               }
+                                                                                                                                            }
+                                                                                                                             }
+                                                                                                    }
+                                                                                    }
+                                                                        }
+                                                      }
+                                          },
+                  "/api/v1/identity/developer":  {
+                                                     "get":  {
+                                                                 "summary":  "Developer-only access",
+                                                                 "tags":  [
+                                                                              "Identity"
+                                                                          ],
+                                                                 "responses":  {
+                                                                                   "200":  {
+                                                                                               "description":  "Default Response"
+                                                                                           }
+                                                                               }
+                                                             }
+                                                 }
+              },
+    "tags":  [
+                 {
+                     "name":  "System",
+                     "description":  "System endpoints"
+                 },
+                 {
+                     "name":  "Identity",
+                     "description":  "Identity management"
+                 }
+             ]
+}
